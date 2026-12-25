@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="a2ui-decision-mechanism-title a2ui-decision-mechanism-desc" id="a2ui-decision-mechanism-root">
+        <title id="a2ui-decision-mechanism-title">A2UI 决策模型核心机理</title>
+        <desc id="a2ui-decision-mechanism-desc">三条按需独立的泳道：模式一前置分流支持纯文字短路或精简组件自由生成；模式二先查语义指纹缓存，命中直达渲染器，未命中再调后置模板编译；模式三脱敏后由工具直出与旁路挂卡处理，均按需调用底部零输出 Token 的决策模型。</desc>
+        <defs>
+      <style>#a2ui-decision-mechanism-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-soft:    #5a6580;
+      --color-accent:  #bf4520;
+      --color-link:    #2e5aa8;
+      --font-sans:     'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif SC', 'Songti SC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #a2ui-decision-mechanism-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #a2ui-decision-mechanism-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#a2ui-decision-mechanism-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="a2ui-decision-mechanism-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="a2ui-decision-mechanism-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <!-- Paper background -->
+        <rect width="1280" height="640" fill="#f5f5f5"/>
+
+        <!-- THREE INDEPENDENT MODE ZONES -->
+        <!-- Mode 1 -->
+        <rect x="20" y="20" width="684" height="140" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="36" y="12" width="236" height="18" rx="2" fill="#f5f5f5"/>
+        <text x="154" y="25" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">模式一 · 主模型之前（分流与剪枝）</text>
+
+        <!-- Mode 2 -->
+        <rect x="20" y="186" width="684" height="102" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="36" y="178" width="268" height="18" rx="2" fill="#f5f5f5"/>
+        <text x="170" y="191" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">模式二 · 主模型之后（缓存前置 + 编译）</text>
+
+        <!-- Mode 3 -->
+        <rect x="20" y="310" width="692" height="104" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="36" y="302" width="260" height="18" rx="2" fill="#f5f5f5"/>
+        <text x="166" y="315" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">模式三 · 0-LLM 工具直出 / 旁路挂卡</text>
+
+        <!-- CONNECTORS (orthogonal, drawn before labels & nodes) -->
+        <!-- Mode 1: Prompt -> Router -->
+        <line x1="172" y1="106" x2="220" y2="106" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 1: Router -> TEXT_ONLY (dashed shortcut) -->
+        <path d="M 416,86 H 442 Q 450,86 450,78 V 67 Q 450,59 458,59 H 488" fill="none" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 1: Router -> Pruned LLM -->
+        <path d="M 416,118 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 1: Pruned LLM -> Renderer -->
+        <line x1="676" y1="124" x2="1096" y2="124" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+
+        <!-- Mode 2: DecisionBlock -> PlanCache -->
+        <line x1="172" y1="238" x2="220" y2="238" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 2: PlanCache HIT -> Renderer (bypasses DecisionFormat & Decision API completely) -->
+        <path d="M 318,204 V 181 Q 318,173 326,173 H 1096" fill="none" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 2: PlanCache MISS -> DecisionFormat -->
+        <line x1="416" y1="238" x2="488" y2="238" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 2: DecisionFormat -> Renderer -->
+        <line x1="676" y1="238" x2="1096" y2="238" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+
+        <!-- Mode 3: Tool/Prose -> Redact -->
+        <line x1="172" y1="366" x2="220" y2="366" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 3: Redact -> Direct Engine -->
+        <line x1="416" y1="366" x2="488" y2="366" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <!-- Mode 3: Direct Engine -> Renderer -->
+        <line x1="696" y1="366" x2="1096" y2="366" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+
+        <!-- Decision API calls (link blue #2e5aa8) -->
+        <!-- Router -> Decision Model (routed cleanly right of Mode 2 & 3 zones at x=756) -->
+        <path d="M 368,140 V 150 Q 368,158 376,158 H 748 Q 756,158 756,166 V 528 Q 756,536 748,536 H 696" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow-link)"/>
+        <!-- DecisionFormat -> Decision Model -->
+        <path d="M 676,258 H 724 Q 732,258 732,266 V 488 Q 732,496 724,496 H 696" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow-link)"/>
+        <!-- Direct/Prose -> Decision Model -->
+        <line x1="592" y1="400" x2="592" y2="476" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow-link)"/>
+
+        <!-- ARROW LABELS (opaque paper mask, clear of all strokes/nodes) -->
+        <rect x="838" y="102" width="124" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="900" y="113" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">PRUNED DSL / TEXT</text>
+
+        <rect x="822" y="151" width="156" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="900" y="162" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CACHE HIT · 0MS (BYPASS)</text>
+
+        <rect x="424" y="216" width="44" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="446" y="227" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">MISS</text>
+
+        <rect x="842" y="216" width="116" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="900" y="227" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">V1.0 WIRE JSON</text>
+
+        <rect x="822" y="344" width="156" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="900" y="355" fill="#5a6580" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.04em">直出 ~370ms / 旁路挂卡</text>
+
+        <rect x="766" y="286" width="96" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="814" y="297" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">21 Q · 381MS</text>
+
+        <rect x="766" y="488" width="82" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="807" y="499" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">2 BATCHES</text>
+
+        <rect x="604" y="428" width="108" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="658" y="439" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">2–3 Q · ~370MS</text>
+
+        <!-- NODES -->
+        <!-- Mode 1 nodes -->
+        <rect x="32" y="72" width="140" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="72" width="140" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="102" y="102" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">用户提问</text>
+        <text x="102" y="122" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">user prompt</text>
+
+        <rect x="220" y="72" width="196" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="220" y="72" width="196" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="318" y="102" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">前置分流路由器</text>
+        <text x="318" y="122" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">DecisionCascadeRouter</text>
+
+        <rect x="488" y="36" width="188" height="46" rx="6" fill="#f5f5f5"/>
+        <rect x="488" y="36" width="188" height="46" rx="6" fill="#ececec" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="582" y="57" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">纯文字直接回复</text>
+        <text x="582" y="73" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">TEXT_ONLY · 0 comp</text>
+
+        <rect x="488" y="98" width="188" height="52" rx="6" fill="#f5f5f5"/>
+        <rect x="488" y="98" width="188" height="52" rx="6" fill="#ececec" stroke="#4f5d75" stroke-width="1"/>
+        <text x="582" y="121" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">主大模型自由生成</text>
+        <text x="582" y="139" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">pruned catalog</text>
+
+        <!-- Mode 2 nodes -->
+        <rect x="32" y="204" width="140" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="204" width="140" height="68" rx="6" fill="#ececec" stroke="#4f5d75" stroke-width="1"/>
+        <text x="102" y="234" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">纯业务数据块</text>
+        <text x="102" y="254" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">prompt: 1,418 chars</text>
+
+        <rect x="220" y="204" width="196" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="220" y="204" width="196" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="318" y="234" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">语义指纹缓存</text>
+        <text x="318" y="254" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">PlanCache · 本地 0ms</text>
+
+        <rect x="488" y="204" width="188" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="488" y="204" width="188" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="582" y="234" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">后置模板编译</text>
+        <text x="582" y="254" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">DecisionFormat</text>
+
+        <!-- Mode 3 nodes -->
+        <rect x="32" y="332" width="140" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="332" width="140" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="102" y="362" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">工具 JSON / 文本</text>
+        <text x="102" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">tool / prose</text>
+
+        <rect x="220" y="332" width="196" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="220" y="332" width="196" height="68" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="318" y="362" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">入口精准脱敏</text>
+        <text x="318" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">redact_payload</text>
+
+        <rect x="488" y="332" width="208" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="488" y="332" width="208" height="68" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="592" y="362" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">工具直出 / 旁路挂卡</text>
+        <text x="592" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Gated · Binder · Prose</text>
+
+        <!-- FOCAL #1: Decision Model Hub -->
+        <rect x="448" y="476" width="248" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="448" y="476" width="248" height="80" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.08"/>
+        <rect x="458" y="484" width="52" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="484" y="493" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DECISION</text>
+        <text x="572" y="518" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">决策模型</text>
+        <text x="572" y="538" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">gemini-decision-1 · out=0</text>
+
+        <!-- Frontend Renderer -->
+        <rect x="1096" y="96" width="152" height="304" rx="6" fill="#f5f5f5"/>
+        <rect x="1096" y="96" width="152" height="304" rx="6" fill="#ececec" stroke="#2d3142" stroke-width="1.2"/>
+        <rect x="1106" y="106" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="1118" y="115" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="1172" y="244" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">前端渲染器</text>
+        <text x="1172" y="264" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">A2UI v1.0 / OpenUI</text>
+
+        <!-- LEGEND -->
+        <line x1="20" y1="580" x2="1248" y2="580" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="20" y="600" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.16em">LEGEND</text>
+
+        <rect x="20" y="610" width="16" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.08"/>
+        <text x="44" y="620" fill="#4f5d75" font-size="12" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">核心决策焦点（决策模型 / 0-LLM 直出）</text>
+
+        <line x1="316" y1="616" x2="348" y2="616" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#a2ui-decision-mechanism-arrow-link)"/>
+        <text x="356" y="620" fill="#4f5d75" font-size="12" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">Decision API 调用（out_tokens = 0）</text>
+
+        <line x1="628" y1="616" x2="660" y2="616" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#a2ui-decision-mechanism-arrow)"/>
+        <text x="668" y="620" fill="#4f5d75" font-size="12" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">零开销捷径（纯文字短路 / 缓存命中）</text>
+
+        <text x="1248" y="620" fill="#5a6580" font-size="12" font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="end">按业务场景独立选型，不强行串联</text>
+      </svg>
