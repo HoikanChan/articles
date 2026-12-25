@@ -107,7 +107,7 @@ Google A2UI 决策模型实验的实证结论与这个直觉相反：**不要把
 
 在逐个拆解具体机理之前，先按**一次请求的生命周期（从左到右 4 个环节）**和**4 条独立业务链路（从上到下）**看清五个机理各自站在哪里：
 
-![A2UI 请求全生命周期架构图：五大机理分别在哪个环节介入](./assets/a2ui-decision-mechanism.svg)
+![A2UI 请求全生命周期架构图：五大机理分别在哪个环节介入](https://cdn.jsdelivr.net/gh/HoikanChan/pics@main/img/a2ui-decision-mechanism.png)
 
 **按 4 个环节读懂整张图：**
 - **环节 1（请求入口）：** 先判断手里拿的是哪类输入——① 开放自然语言提问、② 标准页面/刷新请求、③ 存量老机器人对话、④ 后端已返回的结构化 JSON。
@@ -469,7 +469,7 @@ Values: {"id": "A-1042", "status": "Delayed", "eta": "Dec 14", "title": "Order A
 
 把上述能力压缩成一张前后架构对比图，核心变化只有一件事：**移除每次必塞的 ~34k 字全量组件手册，按业务场景拆出前置分流、后置编译缓存、以及绕过主模型的 0-LLM 工具直出快车道。**
 
-![生成式 UI 范式演进：从单次黑盒到按场景独立选型](./assets/a2ui-architecture-delta.svg)
+![生成式 UI 范式演进：从单次黑盒到按场景独立选型](https://cdn.jsdelivr.net/gh/HoikanChan/pics@main/img/a2ui-architecture-delta.png)
 
 **读图指南：** 左列 `Before` 是旧版单次全量黑盒（请求每次必经 ~34k 字手册再交给耦合了 5 个决定的主模型）；中间 `Changes` 逐条列出 5 个组件与 6 条连线变更；右列 `After` 把链路拆成三条独立路径——**左支**是前置剪枝后自由生成直达渲染器，**中支**是跳过剪枝直进纯数据主模型再经后置编译与缓存输出，**右支**则是彻底绕过主模型的 0-LLM 工具直出快车道。
 
@@ -524,7 +524,7 @@ Values: {"id": "A-1042", "status": "Delayed", "eta": "Dec 14", "title": "Order A
 
 把官方链路跑在真实在线模型上之后，有三个结论和文档第一眼给人的印象明显不同：
 
-![A2UI 实测耗时分口径对照（毫秒：仅左侧“端到端出图”可直对 3s 基线）](./assets/a2ui-latency-budget.svg)
+![A2UI 实测耗时分口径对照（毫秒：仅左侧“端到端出图”可直对 3s 基线）](https://cdn.jsdelivr.net/gh/HoikanChan/pics@main/img/a2ui-latency-budget.png)
 
 ### 真相一：温度校准会直接改写剪枝集合，通用思考模型无法平替专用决策模型
 
