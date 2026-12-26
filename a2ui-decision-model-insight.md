@@ -207,7 +207,7 @@ root = Card(                            # [决策 2] prune:*：选 Card/Column/T
 **为什么要单独分出这个场景？**
 大多数业务页面（订单详情、工单摘要、状态面板）其实都能落进预设模板里，而且经常每隔几秒刷新一次数据。如果还走场景一让主模型读组件手册写 DSL，既浪费几万字 Prompt，又没法在刷新时复用页面结构。因此 A2UI 干脆**跳过前置剪枝**，把主模型改造成“只吐纯业务数据的引擎”，并在它后面按固定顺序串上**“先查缓存 → 未命中才编模板 → 装不下兜底”**。
 
-下面以**查询并追踪延迟订单 `A-1042`** 为例，严格按真实执行顺序走完 4 步（加 1 个异常出口）：
+下面以**查询并追踪延迟订单 `A-1042`** 为例，严格按真实执行顺序走完 5 步（纯数据 → 查缓存 → 编模板 → 刷新复用 → 装不下兜底）：
 
 #### 步骤 1 · 主大模型不读组件手册，只输出纯业务 JSON
 
@@ -234,9 +234,19 @@ Here is the status of order A-1042, which is currently delayed with an estimated
 </a2ui>
 ```
 
-JSON 里**没有任何组件名或布局属性**。进入下一步前，框架会把顶层的 `title` 与 `summary` 一并归入数据模型根路径 `/`，与 `payload` 内字段并列。
+JSON 里**没有任何组件名或布局属性**。后面 4 步全部围绕这份 JSON 运转，各字段去向如下：
+- **`surfaceId`（`"order"`）：** 画布唯一标识。步骤 2 拿它查 `PlanCache`，步骤 3 拿它指定前端 `createSurface` / `updateDataModel` 要更新哪块区域。
+- **`intent` + `title`：** 业务意图摘要。喂给步骤 3 第 1 批决策，用来从预置模板里挑出最匹配的一张，并判断组件能力够不够用。
+- **`payload`（进入下一步前，框架会把顶层的 `title` 与 `summary` 一并归入数据模型根路径 `/`）+ `actions`：** 分两路复用——① **结构与语义摘要**用来在步骤 2 计算缓存指纹、在步骤 3 第 2 批把字段配对进模板槽位；② **真实字段值**直接放进 `updateDataModel` 帧发给前端渲染，主模型和决策模型都不再重复抄写。
+
+这一步把“产业务数据”和“写 UI 组件”彻底拆开，主模型只管出数据，后面的步骤各司其职。
 
 #### 步骤 2 · 先过 `delete` 快路径与纯本地语义指纹缓存（`PlanCache`，0 模型调用）
+
+> **先回答一个直觉疑问：主模型都跑完产出 JSON 了，再查缓存对吗？到底省了什么？**
+> - **缓存的不是“业务结果”，而是“这套数据结构对应的页面骨架（模板 + 槽位映射）”。** 每轮订单状态或监控数值都是新数据，必须先拿到新 JSON 才能比对字段结构有没有变，所以缓存天然放在拿到 `DecisionBlock` 之后、调决策模型之前。
+> - **它省的是后半段 UI 编译与整树重建。** 命中缓存后，跳过 2 批决策模型调用（约 `800–1,600 ms`）以及 `createSurface` / `updateComponents` 重建，只下发 1 条轻量 `updateDataModel`，把新数值灌进页面里已有的 `@path` 槽位。
+> - **两种触发来源的区别：** 如果是用户对话触发主模型生成新 JSON，前半段主模型耗时仍在，缓存省去的是后半段编译耗时和页面整树闪烁；如果是同画布的高频轮询或数据推送，宿主业务代码直接组装同结构的新 `DecisionBlock` 喂给 `synthesizer.synthesize()`，**完全不调主模型**，此时才实现真正的 `0 ms` 决策 + 单帧增量更新。
 
 拿到 `DecisionBlock` 后，**并不会立刻去调决策模型**：
 - **若设置了 `delete: true`：** 直接跳过缓存与决策模型（**0 次决策调用**），立即下发 `deleteSurface` 移除对应画布。
@@ -247,7 +257,7 @@ JSON 里**没有任何组件名或布局属性**。进入下一步前，框架�
 ```python
 # 以嵌套订单载荷 {"order": {"id": "A-1042", "status": "Delayed", "eta": "Dec 14"}} 为例
 # (字段指针列表, 按钮动作列表, 可变路径, 布局提示, 自定义标签)
-# 每条字段指针格式: (JSON路径, JSON基础类型, 本地识别语义类型, 显示标签, 校验规则, 扩展信息)
+# 每条字段指针格式: (JSON路径, JSON基础类型, 本地识别语义类型, 显示标签, 数组元素键, 示例指针)
 (
   (('/order',        'object', 'object',     'Order',  (), ()),
    ('/order/eta',    'string', 'string',     'Eta',    (), ()),
@@ -264,7 +274,10 @@ JSON 里**没有任何组件名或布局属性**。进入下一步前，框架�
 
 #### 步骤 3 · 缓存未命中：两批决策编译进预设模板（`DecisionFormat`）
 
-首先看一眼被选中的预置 `detail` 模板长什么样（方便看懂下面第 2 批的 20 道开关/绑定题）：
+- **预置模板是什么、从哪来？** 模板是**开发者或 SDK 预置包提前写好并注册进系统的“半成品组件树蓝图”**，不是大模型现场临时发明的（例如 A2UI 为基础组件库自带 `BASIC_CATALOG_PRESET` 共 14 张通用模板：`detail`、`dashboard`、`form`、`checkout`、`timeline` 等；业务方也可以按自有组件库手写注册）。它只定好整体布局骨架，故意留出两类空位：**可选区块开关**（显隐由决策模型定）和 **`@path` 数据槽位占位符**（具体绑哪个字段由决策模型定）。
+- **为什么需要“编译（Synthesize）”，编译到底在做什么？** 主模型只给了纯业务 JSON，前端渲染器拿到后并不知道用什么组件、摆在哪里。所谓**编译**，就是把“纯业务 JSON”加工成“前端可直接渲染的标准组件树 + 数据帧”的过程——由决策模型分两批完成三件事：**① 选蓝图**（从已注册模板里挑出 `detail` 并校验能力够不够）；**② 定开关并填路径**（关掉不需要的可选区块，把 `/title`、`/status` 等路径填入模板留好的 `@path` 槽位）；**③ 拆帧输出并写缓存**（输出 `createSurface` + `updateComponents` + `updateDataModel` 三条标准帧，同时把这套“模板 + 槽位映射方案”写进步骤 2 的 `PlanCache`）。
+
+下面先看一眼本次选中的预置 `detail` 模板结构（方便看懂第 2 批的 20 道开关/绑定题）：
 
 ```text
 detail 模板（共 5 个区块，其中 3 个可选区块由 gate:0..2 独立控制显隐）
@@ -367,9 +380,35 @@ Values: {"id": "A-1042", "status": "Delayed", "eta": "Dec 14", "title": "Order A
 
 正因为步骤 2 的语义类型推断是纯本地零延迟规则，刷新命中才能真正做到 **`0 ms`**；同时在“复用速度”和“排版不出错”之间划出了自动失效线。
 
-#### 官方完整裁决流程图与异常出口（案例：音视频双播放器 `media_studio`）
+#### 步骤 5 · 兜底出口：万一预置模板装不下怎么办？
 
-把场景二的每条快路径、降级与兜底合起来，就是 A2UI 官方指南里 `DecisionFormat` 的完整裁决状态机（每块 `DecisionBlock` 最多发起 **2 批**决策请求）：
+假设用户要求“做一个同时支持播客音频、课程视频和倍速滑块的媒体播放器页面”，主模型照常吐出纯业务 JSON：
+
+```json
+{
+  "surfaceId": "media_studio",
+  "intent": "Build an interactive audio podcast player and video lesson player with playback slider",
+  "title": "Media Studio",
+  "payload": {
+    "audioUrl": "https://example.com/episode1.mp3",
+    "videoUrl": "https://example.com/lesson1.mp4",
+    "durationSec": 340,
+    "playbackSpeed": 1.25
+  }
+}
+```
+
+步骤 3 的第 1 批决策（9 题，**`379.52 ms`**）直接给模板路线判了“不可用”：
+- `gate:needs_ui`: **`yes`（`0.999998`）**；`route:tier`: **`full_catalog`（raw `0.4086` → cal `0.6456`）**；`route:template`: **`none`（`0.999998`）**
+- `fit:preset_sufficient`: **`no`（`yes` 仅 `0.000428`）**
+- 缺失能力探测：准确标出 **`AudioPlayer`（`0.999784`）、`Slider`（`0.999939`）、`Video`（`0.999977`）** 全部需要，同时排除 `DateTimeInput`（`0.000002`）与 `Modal`（`0.000139`）。
+
+**决策模型只擅长“选已知”，不擅长“造新布局”。** 配置了全量兜底函数 `fallback_fn` 后，系统自动切回全量 18 组件自由编译（`fallback_full_catalog`）；由于本样本里 `route:template` 以 `99.9998%` 选了 `none` 且 `fit:preset_sufficient` 低至 `0.000428`，在**未配置 `fallback_fn`（且无 `fallbackDsl`、直绑也未能产出界面）**时，既没有可降级的近似模板也没有兜底出口，运行时直接抛出 `A2uiCompilationError`: `"No preset template, direct catalog binding, or fallback produced a surface for 'media_studio'."`。
+
+上面 5 步已经覆盖了场景二最常见的主流程（纯数据 → 查缓存 → 编模板 → 刷新复用 → 装不下兜底）。如果需要对照 A2UI 源码核查**删除画布（`delete`）、未注册模板时的基础组件直绑（`direct_binding`）、低置信降级渲染（`degraded`）以及内联 `fallbackDsl`** 等全部边缘分支，可按需展开下方的官方完整裁决状态机：
+
+<details>
+<summary>展开查看：A2UI 官方 DecisionFormat 完整裁决状态机（全分支参考）</summary>
 
 ```mermaid
 flowchart TD
@@ -393,28 +432,7 @@ flowchart TD
     fall -- "均未配置或无结果" --> E["抛出 A2uiCompilationError"]
 ```
 
-**当步骤 3 发现“预设模板装不下”时怎么跑？** 假设用户要求“做一个同时支持播客音频、课程视频和倍速滑块的媒体播放器页面”：
-
-```json
-{
-  "surfaceId": "media_studio",
-  "intent": "Build an interactive audio podcast player and video lesson player with playback slider",
-  "title": "Media Studio",
-  "payload": {
-    "audioUrl": "https://example.com/episode1.mp3",
-    "videoUrl": "https://example.com/lesson1.mp4",
-    "durationSec": 340,
-    "playbackSpeed": 1.25
-  }
-}
-```
-
-步骤 3 的第 1 批决策（9 题，**`379.52 ms`**）直接给模板路线判了“不可用”：
-- `gate:needs_ui`: **`yes`（`0.999998`）**；`route:tier`: **`full_catalog`（raw `0.4086` → cal `0.6456`）**；`route:template`: **`none`（`0.999998`）**
-- `fit:preset_sufficient`: **`no`（`yes` 仅 `0.000428`）**
-- 缺失能力探测：准确标出 **`AudioPlayer`（`0.999784`）、`Slider`（`0.999939`）、`Video`（`0.999977`）** 全部需要，同时排除 `DateTimeInput`（`0.000002`）与 `Modal`（`0.000139`）。
-
-**决策模型只擅长“选已知”，不擅长“造新布局”。** 配置了全量兜底函数 `fallback_fn` 后，系统自动切回全量 18 组件自由编译（对应上方流程图 `fallback_full_catalog`）；由于本样本里 `route:template` 以 `99.9998%` 选了 `none` 且 `fit:preset_sufficient` 低至 `0.000428`，在**未配置 `fallback_fn`（且无 `fallbackDsl`、直绑也未能产出界面）**时，既没有可降级的近似模板也没有兜底出口，运行时直接抛出 `A2uiCompilationError`: `"No preset template, direct catalog binding, or fallback produced a surface for 'media_studio'."`。
+</details>
 
 ---
 
