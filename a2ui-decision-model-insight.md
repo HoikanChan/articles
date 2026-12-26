@@ -17,6 +17,27 @@ Google A2UI 决策模型实验的实证结论与这个直觉相反：**不要把
 3. **同构刷新反复重写整棵组件树。** 监控或订单卡片每次刷新时，字段结构未变、仅状态值从 `Delayed` 变为 `Delivered`，单次生成模式仍需重新输出整份布局 DSL，无法退化为单条增量数据更新。
 4. **五个决策耦合在同一黑盒里，既测不准也换不动。** 出现“纯文字误出卡片”或“图表组件选错”时，无法单独对某个控制环节做单元测试、缓存或切换底层模型。
 
+官方指南用一段为 `"Where is my order A-1042?"` 生成的 A2UI Express 片段，把这五个藏在单次逐字输出里的决策标了出来：
+
+```text
+<a2ui>                                  # [决策 1] gate:needs_ui：本轮到底需不需要界面？
+$/order/id = "A-1042"                   # [内容] 数据、文案与动作名始终由内容面提供
+$/order/status = "Delayed"              # [内容] （若改用服务端 @macro，主模型只传订单号等参数）
+$/order/eta = "Dec 14"                  # [内容]
+root = Card(                            # [决策 2] prune:*：选 Card/Column/Text/Button 这 4 个组件（共 18 个）
+  Column([                              # [决策 3] route:template：页面整体怎么排布？
+    Text($/order/id),                   # [决策 5] bind:<target>:<slot>：哪个字段填入哪个槽位？
+    Text("Running late", "caption"),    # [决策 4] gate:<component>：可选提示行要不要显示？
+    Text($/order/eta),                  # [决策 5] bind:<target>:<slot>
+    Button(Text("Track package"),       # [决策 2] + [内容]
+      action=Event("track", {id: $/order/id}))  # [决策 5]
+  ])
+)
+</a2ui>                                 # [决策 1]
+```
+
+这五项决策**互相独立且可按需组合**，每委托出一项，就从主模型里剥离一层控制负担；而**内容**（业务数据、文案标签、动作定义）始终留在主模型或服务端代码里。使用服务端 `@macro` 时，主模型甚至只需要传入订单号等参数，由服务端拉取数据并组装组件树。
+
 **核心结论（TL;DR）：** 瓶颈根源不在于主模型能力不足，而在于把**“离散决策（路由、裁剪、选模板、槽位绑定）”**和**“开放式生成（组织话术与动态排版）”**混在同一次昂贵的逐字解码里。A2UI 的解法是把控制面拆出去，交给单次前向返回概率分布、**`total_output_tokens = 0`** 的决策模型，主大模型只处理开放内容。
 
 ---
@@ -37,15 +58,17 @@ Google A2UI 决策模型实验的实证结论与这个直觉相反：**不要把
 | **`Preset`（预置模板包）** | 预定义布局模板集合（如 `detail`、`dashboard`、`form`、`checkout`，基础包共 **14** 张）。 |
 | **`Surface`（独立画布）** | 由唯一 `surfaceId` 标识、可独立创建/刷新/删除的界面区域（如 `"order"`），更新互不干扰。 |
 
+**前端渲染器零改动约束：** 无论请求经过 `DecisionCascadeRouter`、`DecisionFormat`、`GatedTemplateEvaluator`、`ToolPointerBinder` 还是 `ProseSurfaceUpgrader`，最终吐出的始终是**标准 A2UI v1.0 协议帧**（`createSurface` / `updateComponents` / `updateDataModel` / `deleteSurface`）。所有控制面拆解都收敛在服务端，前端渲染器无需感知或修改。
+
 ---
 
 ### 2.2 四大业务场景全生命周期总览
 
 用**两把尺子**就可以把所有生成式 UI 需求切得清清楚楚：**① 需不需要主大模型理解或总结内容？ ② 页面是自由排版、固定模板，还是存量纯文本不能改？** 切出来恰好是 4 个互相独立的业务场景：
 
-![A2UI 四大业务场景全生命周期架构图：每个场景何时触发、按什么顺序执行](https://cdn.jsdelivr.net/gh/HoikanChan/pics@main/img/a2ui-lifecycle-scenarios.png)
+![A2UI 四大业务场景全生命周期架构图：四个生成场景与展示后表单语义校验闭环](https://cdn.jsdelivr.net/gh/HoikanChan/pics@main/img/a2ui-lifecycle-scenarios-v2.png)
 
-图从左到右固定了**一次请求的 4 个生命周期环节**（请求入口 → 调主模型前 → 主模型生成 → 生成后编译/缓存/直出 → 前端渲染），从上到下按本文第 3 节的讲解顺序排列 4 条独立场景：
+图从左到右固定了**一次请求的生命周期环节**（请求入口 → 调主模型前 → 主模型生成 → 生成后编译/缓存/直出 → 前端渲染，外加右下角“展示后：表单语义校验”闭环），从上到下按本文第 3 节的讲解顺序排列 4 条独立场景：
 
 | 场景 | 输入与业务特征 | 经过的环节（按执行顺序） | 核心收益 |
 | :--- | :--- | :--- | :--- |
@@ -172,6 +195,10 @@ Google A2UI 决策模型实验的实证结论与这个直觉相反：**不要把
 - **无关剔除：** `Tabs`（`0.1307 → 0.0005`）、`Steps`（`0.0264 → 0.0000`）。
 
 在 49 组件规模下，只保留折线图闭包（且自动补回 `LineChart` 依赖的子组件 `Series`）后，提示词从 **38,686 → 24,723 字符（-36%）**——组件越多，剪枝越划算。
+
+> **规模与延迟两条安全降级线：** 源码中 `DecisionCascadeRouter` 对剪枝题设了两道硬边界——
+> - **`max_questions` 与 `max_components`（默认上限 128 个组件）：** 目录过大或总题数超限时，路由器自动跳过全部 `prune:*` 剪枝题，退回全量目录（`FULL_CATALOG`），避免单批请求失控。
+> - **`latency_budget_ms`（默认紧预算线 `tight_budget_ms = 500 ms`）：** 面向语音或强实时交互，传入的预算低于 `500 ms` 时，路由器自动剥离 `route:tier` 与全部 `prune:*` 剪枝题，只问 `gate:needs_ui` 和 `route:template`，把本轮强制限定在 `TEMPLATE` 或 `TEXT_ONLY`；模板置信度不足时直接退回纯文字，优先守住延迟红线。
 
 ---
 
@@ -354,7 +381,7 @@ flowchart TD
     reg -- "是" --> c1["第 1 批决策: 选模板并测能力"]
     c1 -- "命中模板" --> c2["第 2 批决策: 区块开关与槽位绑定"]
     c2 --> T["template（高置信度可回写缓存）"]
-    c1 -- "需模板未覆盖组件" --> bind["第 2 批尝试直绑基础组件"]
+    c1 -- "需模板未覆盖组件" --> bind["直绑基础组件目录（单批决策）"]
     c1 -- "置信度不足" --> fb{"是否配置了兜底?"}
     fb -- "否" --> deg["第 2 批降级渲染最接近模板（degraded=True，不缓存）"]
     fb -- "是" --> fall
@@ -472,6 +499,8 @@ flowchart TD
 
 4K 电影案例里有一个关键细节：**同批并行询问里，`bind:Text:text` 明明以 `98.53%` 给 `Text` 挑了 `/resolution`，但运行时先采信 `select:target = none`（`99.9999%`），直接丢弃整批无效绑定并安全弃权**，绝不会拿纯文本标签硬充视频播放器。
 
+> **交互延伸：模板锁定与服务端 `@macro` 防漂移（官方 Typeahead 范式）。** 在用户输入过程中实时组装卡片时，官方 `Typeahead` 将前置路由器与上述两个 0-LLM 原语串成“先锁模板、后并行填槽”：输入 `"Schedule a meeting"` 时先跑 21 题路由器锁定 `meeting` 模板；后续按键输入（`"…with Priya Tuesday at 3pm for 30 min on video"`）**跳过路由器（`router_skipped = True`），单批题量从 21 题直降到 6 题**，并行执行 `ToolPointerBinder` 填槽与 `GatedTemplateEvaluator` 开关视频行（`gate:video_row`），触发兜底前主大模型调用次数始终为 0。同时，卡片骨架定义为服务端 `@macro`（`MeetingCard`），决策模型只填 `who` / `day` / `time` / `length` / `agenda` 5 个参数，结构不会偏离设计稿。
+
 ---
 
 ### 3.4 场景四：已上线的存量纯文本机器人（不改原 Prompt，回复后旁路挂卡）
@@ -485,7 +514,22 @@ flowchart TD
 
 #### 步骤 2 · 回复发出后，旁路执行 2 题双关门控（`ProseSurfaceUpgrader`）
 
-同时问“文字里有没有具体的结构化业务记录”与“匹配哪张卡片模板”。两关都过，再进入字段抽取并逐字核对词边界、否定词与日期/数字是否在原文真实出现。三条真实客服纯文本回复对照如下：
+同时问“文字里有没有具体的结构化业务记录”与“匹配哪张卡片模板”。两关都过，再进入字段抽取并逐字核对词边界、否定词与日期/数字是否在原文真实出现。官方指南给出的完整判定链路与三条弃权出口如下：
+
+```mermaid
+flowchart LR
+  reply(["原机器人纯文本回复"]) --> batch
+  subgraph batch["单批 2 题决策"]
+    g["gate:has_structured_content >= 0.50"] --> s["select:template >= 0.65"]
+  end
+  s --> ex["FieldExtractor 抽取 TypedFieldSpec 并校验 source_span"]
+  ex -->|"全部必填字段可溯源"| card["下发伴生卡片 createSurface + updateDataModel"]
+  g -->|"低于门控阈值"| none["abstained=True（仅留纯文本）"]
+  s -->|"选 none 或低置信"| none
+  ex -->|"缺失 / 截断 / 需复核 / 无原文锚点"| none
+```
+
+三条真实客服纯文本回复对照如下：
 
 | 原始纯文本回复 | `gate:has_structured_content`（原始 → 校准） | `select:template`（校准） | 耗时 | 结果 |
 | :--- | :---: | :---: | :---: | :--- |
@@ -493,7 +537,9 @@ flowchart TD
 | `"To debug high CPU on Linux, start by checking top or htop."` | `0.0100 → 0.0000` | `none (1.0000)` | `416.21 ms` | 跳过 |
 | **`"Your package shipped and should arrive on Dec 14."`（缺订单号）** | **`0.4588 → 0.3407`（< 0.500）** | `order_details (0.9964)` | `425.06 ms` | **前门拦截弃权** |
 
-第三行再次说明了双关门控的作用：即便模板选择给 `order_details` 打了 `99.64%`，只要前门判断“信息不够具体完整”（`0.3407 < 0.500`），管线就在抽取字段前直接拦截弃权。*（与官方示意图的有趣差异：官方文档示意里，缺订单号样本先过了前门、在字段抽取阶段才报 `missing field '/orderId'` 弃权；而我们的 `gemini-decision-1` 实测更早在前门就把残缺回复拦了下来，连抽取调用都省掉了。）*
+第三行再次说明了双关门控的作用：即便模板选择给 `order_details` 打了 `99.64%`，只要前门判断“信息不够具体完整”（`0.3407 < 0.500`），管线就在抽取字段前直接拦截弃权。
+
+**强原文溯源守卫（`TypedFieldSpec` + `source_span` + `ExtractionThresholds`）：** 过关进入第二阶段后，每个必填字段（`ExtractedField`）必须附上原文子串锚点 `source_span`，并同时满足默认守卫阈值——`min_field_confidence = 0.7`、`max_p_null = 0.5`、`reject_truncated = True`、`reject_needs_review = True`、`require_grounded_span = True`。官方 `Card Dealer` 快速入门示例给出了直观对比：`"Order ORD-5521 for $64.00 shipped via Parcel Pro and should arrive Friday."` 可逐项溯源并出卡；而 `"Order ORD-5521 is on its way."` 因为没写状态词，直接在抽取层以 `missing field '/status'` 弃权，绝不脑补。*（差异说明：我们的 `gemini-decision-1` 实测更早在前门就把缺订单号的残缺回复拦了下来，连抽取调用都省掉了。）*
 
 *注：因本次测试所用 Gemini key 未开通文本生成接口，旁路挂卡的第二阶段（字段抽取与原文事实核对）使用了本地 Mock 桩，上表仅统计第一阶段（门控与选模板）的真实在线耗时。*
 
@@ -503,7 +549,24 @@ flowchart TD
 
 除了上述 4 个“生成页面”的场景，A2UI 官方指南还补齐了另外两个独立调用时机：
 
-- **页面展示后的表单语义谓词校验（`NamedPredicateSpec` + `callAgentFunction` + `SessionRateLimiter`）：** 面向需要“语义判断”而非简单正则的表单规则（例如“这段会议议程是否围绕产品发布主题？”）。前端只通过 `callAgentFunction` 把用户输入值 `value` 发给服务端，真正的判定提示词（`question_prompt`）留在服务端，避免泄漏或被篡改；服务端用 `SessionRateLimiter` 按**经过校验的 `session_id`**（绝不信任客户端传来的 `surfaceId`）做限流（默认每 60 秒 10 次），最终只返回 `true`（`P(yes) ≥ 0.5`）、`false`、`RATE_LIMITED` 或脱敏后的 `EXECUTION_ERROR`。
+- **页面展示后的表单语义谓词校验（`NamedPredicateSpec` + `callAgentFunction` + `SessionRateLimiter`）：** 面向需要“语义判断”而非简单正则的表单规则（例如“这段会议议程是否围绕产品发布主题？”）。前端只通过 `callAgentFunction` 把用户输入值 `value` 发给服务端，真正的判定提示词（`question_prompt`）始终留在服务端，浏览器既看不到也篡改不了规则；服务端先检查 **`max_input_length`** 长度守卫（官方组件说明为 2,000 字符，`Typeahead` 示例收紧到 500 字符），再用 `SessionRateLimiter` 按**经过校验的 `session_id`**（绝不信任客户端传来的 `surfaceId`）做限流（默认每 60 秒 10 次），最终只返回 `true`（`P(yes) ≥ 0.5`）、`false`、`RATE_LIMITED` 或脱敏后的 `EXECUTION_ERROR`。`TextField` 与提交 `Button` 共用同一条 `@checks` 时，校验失败会自动显示提示文案并禁用提交按钮。
+
+```mermaid
+sequenceDiagram
+  participant R as 前端渲染器
+  participant A as Agent 服务端
+  participant D as 决策模型
+  R->>A: callAgentFunction (agenda_on_topic, args: value)
+  A->>A: 校验 max_input_length 与 SessionRateLimiter(session_id)
+  alt 未超限流配额
+    A->>D: DecisionBatch (state=value, 单题 yes/no)
+    D-->>A: 返回 P(yes)
+    A-->>R: agentFunctionResponse (value = P(yes) >= 0.5)
+  else 超出配额
+    A-->>R: agentFunctionResponse (error = RATE_LIMITED)
+  end
+```
+
 - **通用 `ask()` 原语：** 当业务不需要套任何 A2UI 页面策略、只想在任意业务代码里做一次轻量分类/是非/打分判断时，直接调用 `ask()`（内置 `yes_no`、`choice`、`score`）即可发起单批请求。
 
 ---
@@ -626,14 +689,14 @@ Values: {"id": "A-1042", "status": "Delayed", "eta": "Dec 14", "title": "Order A
 剥离 A2UI 具体的 Python 包名与脚手架，这次实证对 OpenUI 项目本身最有价值的是五条架构认知：
 
 1. **把“渲染控制面”从主大模型提示词里剥离，比继续叠加 Prompt 规则更治本。**
-   场景一的纯文字问答拦截（Prompt 从 **33,778 → 0**）和 49 组件服务器趋势图单批 **53 题 / `653.25 ms`** 剪枝（提示词压降 **36%**）说明：组件库越庞大，让主模型在一份长 Prompt 里同时做“选组件 + 排布局 + 写参数”的收益就越低。把离散控制题拆到零输出 Token 的批接口里，才能同时稳住准确率和上下文成本。
+   场景一的纯文字问答拦截（Prompt 从 **33,778 → 0**）和 49 组件服务器趋势图单批 **53 题 / `653.25 ms`** 剪枝（提示词压降 **36%**）说明：组件库越庞大，让主模型在一份长 Prompt 里同时做“选组件 + 排布局 + 写参数”的收益就越低。把离散控制题拆到零输出 Token 的批接口里，不仅能稳住准确率和上下文成本，还能让路由、剪枝与阈值校验通过 **`RuleStandIn` / `MockDecisionModel`** 在无 API Key 的离线 CI 里单独单测——这是黑盒单次生成根本做不到的。
 2. **分离“页面骨架”与“动态数据”，用纯本地语义守卫防静态错位。**
    对比场景二同一张订单卡片的两次刷新——`"Delayed" → "Delivered"` 命中缓存（**`0 ms`** 仅发 1 条 `updateDataModel`），而 `"Delayed" → "Out for delivery"` 因语义类型退化为 `string` 自动作废重算——启发非常直接：高频刷新要想跳出“反复重写组件树”，前提是 DSL 层只存 `@path` 指针而不是写死值；而缓存能否安全命中，不能只看 JSON key 集合，还必须加上纯本地、零延迟的字段语义类型守卫。
-3. **承认并非所有界面都需要经过主聊天大模型，入口脱敏应成为默认前置。**
-   对于场景三这类后端已经拿到结构化 JSON 的详情卡、状态通知和确认卡，绕开 4 秒多主大模型直接出卡（实测 **`368.57–374.38 ms`**）是释放 3 秒首屏预算最直接的方式。而含密钥订单接口的脱敏案例（精准剥离 `api_key`、`session_id`，保留良性分页键 `page_token`）提醒我们，数据直接进决策模型前，“精准脱敏”应该是默认入口约束而不是事后补丁。
+3. **承认并非所有界面都需要经过主聊天大模型，入口脱敏与模板锁定应成为默认约束。**
+   对于场景三这类后端已经拿到结构化 JSON 的详情卡、状态通知和确认卡，绕开 4 秒多主大模型直接出卡（实测 **`368.57–374.38 ms`**）是释放 3 秒首屏预算最直接的方式。而含密钥订单接口的脱敏案例（精准剥离 `api_key`、`session_id`，保留良性分页键 `page_token`）提醒我们，数据直接进决策模型前，“精准脱敏”应该是默认入口约束而不是事后补丁；同时如官方 `Typeahead` 所示，连续输入场景下由服务端 `@macro` 守住页面骨架，并在模板锁定后跳过重复路由（21 题 → 6 题），既防排版漂移又省往返开销。
 4. **把“安全弃权（Abstain）”、“槽位去重”和“受控兜底（Fallback）”设计成一等公民，且记住“描述即上限”。**
    场景三的 4K 电影样本顶着槽位题 `98.53%` 的干扰仍以 **`99.9999%`** 选 `none` 弃权，场景四缺订单号的包裹通知被前门 **`0.3407 < 0.500`** 拦截，场景二的音视频双播放器（`media_studio`）精准报出 3 项缺失组件并退回全量自由编译，以及订单详情 `kicker` 和 `subtitle` 双重绑定 `/status` 暴露出的去重缺口——这些实测指向同一个标准：生成式 UI 的可靠性，不只看顺风局的命中率，更看它在**拿不准、缺字段、缺能力、相邻槽位冲突**时能不能干净地退回纯文本、去重或自由生成。同时如官方指南反复提醒的：**决策模型只能读到你提前写好的模板、字段和谓词 `description` / `instructions`**，描述写得含糊或彼此重叠，再好的模型与阈值校准（且每换一个模型 ID 都须重标定阈值）也救不回来。
-5. **与此前 [AVA 数据洞察实验](./ava-genui-insight-poc.md)拼出完整拼图：内容平面 vs 控制平面。**
+5. **与此前 AVA 数据洞察实验拼出完整拼图：内容平面 vs 控制平面。**
    两次实验分别站在同一条生成式 UI 链路的互补两侧：
 
 | 对比维度 | AVA 数据洞察实验（前作） | A2UI 决策模型实验（本文） |
