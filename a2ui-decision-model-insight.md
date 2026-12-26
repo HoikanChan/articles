@@ -213,9 +213,9 @@ root = Card(                            # [决策 2] prune:*：选 Card/Column/T
 
 下面以**查询并追踪延迟订单 `A-1042`** 为例，严格按真实执行顺序走完 5 步（纯数据 → 查缓存 → 编模板 → 刷新复用 → 装不下兜底）：
 
-#### 步骤 1 · 主大模型不读组件手册，只输出纯业务 JSON
+#### 步骤 1 · 主大模型不读组件手册，只输出纯业务 JSON（`DecisionBlock`）
 
-在后置模板编译模式（`DecisionFormat`）下，主大模型的系统提示词被压缩到恒定 **1,418 字符**——不随组件库规模膨胀（比 18 组件 `ExpressFormat` 的 20,698 字符短 **93.15%**，比 `DirectJson` 的 45,003 字符短 **96.85%**）。`qwen3.7-plus` 实测耗时 **`4,434.58 ms`**（`prompt_tokens = 491, completion_tokens = 155`），返回如下结果：
+在后置模板编译模式（`DecisionFormat`）下，主大模型的系统提示词被压缩到恒定 **1,418 字符**——不随组件库规模膨胀（比 18 组件 `ExpressFormat` 的 20,698 字符短 **93.15%**，比 `DirectJson` 的 45,003 字符短 **96.85%**）。主模型输出的结构官方称为 **`DecisionBlock`**，`qwen3.7-plus` 实测耗时 **`4,434.58 ms`**（`prompt_tokens = 491, completion_tokens = 155`），返回如下结果：
 
 ```text
 Here is the status of order A-1042, which is currently delayed with an estimated arrival on Dec 14.
@@ -244,6 +244,18 @@ JSON 里**没有任何组件名或布局属性**。后面 4 步全部围绕这�
 - **`payload`（进入下一步前，框架会把顶层的 `title` 与 `summary` 一并归入数据模型根路径 `/`）+ `actions`：** 分两路复用——① **结构与语义摘要**用来在步骤 2 计算缓存指纹、在步骤 3 第 2 批把字段配对进模板槽位；② **真实字段值**直接放进 `updateDataModel` 帧发给前端渲染，主模型和决策模型都不再重复抄写。
 
 这一步把“产业务数据”和“写 UI 组件”彻底拆开，主模型只管出数据，后面的步骤各司其职。
+
+**关于多块输出与完整字段契约：**
+- **一次回复支持多个 `DecisionBlock`：** 既可以在单个 `<a2ui>...</a2ui>` 里放 JSON 数组 `[{...}, {...}]`（`parse_blocks()` 原生解析），也可以在一段回复里穿插多个 `<a2ui>` 块（`parse_response_async()` 按顺序逐块编译）。整个响应包裹在 `transaction()` 事务里，任意一块编译失败，状态与缓存会整体回滚。
+- **除上面示例的 6 个字段外，官方 `DecisionBlock` 契约还定义了另外 7 个控制字段**（这正是步骤 2 的 5 元组缓存指纹里 `mutable_paths`、`layout`、`labels` 的来源）：
+
+| 控制字段 | 作用（主模型何时填它） | 与后续步骤的关联 |
+| :--- | :--- | :--- |
+| **`delete`**（bool） | 设为 `true` 移除画布，只需写 `{"surfaceId":"order","delete":true}`（连 `intent` 都可省） | 步骤 2 直接 0 次决策发 `deleteSurface` |
+| **`replace`**（bool） | 设为 `true` 强制重选布局，不复用旧骨架 | 步骤 2 跳过 `PlanCache` 命中 |
+| **`mutablePaths`**（路径数组） | 标出允许用户编辑的字段路径（如 `["/shipping/address"]`） | 进入步骤 2 的 5 元组指纹；提示模板编译层出输入框 |
+| **`exclude` / `labels` / `layout`** | `exclude` 禁显字段黑名单；`labels` 覆盖字段显示名；`layout` 传简短排版提示 | `labels`、`layout` 直接进入步骤 2 的 5 元组指纹 |
+| **`fallbackDsl`**（string，默认 Prompt 不教） | 块内附带兜底 Express 片段（需开发者自行加入 Prompt 才会生成） | 对应步骤 5 折叠状态机里的 `fallback_dsl` 分支 |
 
 #### 步骤 2 · 先过 `delete` 快路径与纯本地语义指纹缓存（`PlanCache`，0 模型调用）
 
@@ -445,7 +457,7 @@ flowchart TD
 **为什么要单独分出这个场景？**
 很多高频界面（查订单状态、看工单详情、展示确认卡）后端接口已经返回了规整 JSON，根本不需要聊天大模型去理解或总结，硬过一遍主模型平白多耗 4 秒多。**与场景二的真正分界线不在“数据是不是来自后端 API”（两者都可以调后端接口），而在“拿回 JSON 后要不要主大模型再加工一层”**：如果还需要主模型写自然语言解释、汇总多接口数据、归纳 `intent`/`summary` 和按钮动作，走场景二；如果单接口返回的 JSON 本身已经规整、无需主模型总结话术，就由开发者在工具回调或交互入口显式走场景三，直接跳过 4 秒多主大模型。
 
-实际上，`GatedTemplateEvaluator` 和 `ToolPointerBinder` 是两套**通用的 0-LLM 结构化绑定原语**——既适合后端工具 JSON 快车道，也适合在用户输入过程中实时拼装表单卡片（例如 A2UI 官方 `Typeahead` 示例，在触发兜底前全程不调主大模型），同时也会被场景二的 `DecisionFormat` 在内部复用。
+实际上，`GatedTemplateEvaluator` 和 `ToolPointerBinder` 是两套**通用的 0-LLM 结构化绑定原语**——既适合后端工具 JSON 快车道，也适合在用户输入过程中实时拼装表单卡片（例如 A2UI 官方 `Typeahead` 示例，在触发兜底前全程不调主大模型），同时也会被场景二的 `DecisionFormat` 在内部 3 处直接复用：① 调决策模型前先走 `_redact_payload` 脱敏；② 步骤 3 第 2 批复用 `GatedTemplateSpec` 与 `gated/pruner` 门控裁剪（即裁掉 `prose` 区块的那套逻辑）；③ 折叠状态机的 `direct_binding` 分支直接调用 `ToolPointerBinder.bind_tool_output()` 做无模板直绑。
 
 直接走这条通道时，需要先把三个风险挡在前面：① 返回体夹带密钥字段；② 条件显隐靠业务代码硬写 `if/else` 越来越乱；③ 组件库展示不了这份数据时硬拼出错误界面。
 
