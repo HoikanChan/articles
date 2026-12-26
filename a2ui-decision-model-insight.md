@@ -238,24 +238,18 @@ Here is the status of order A-1042, which is currently delayed with an estimated
 </a2ui>
 ```
 
-JSON 里**没有任何组件名或布局属性**。后面 4 步全部围绕这份 JSON 运转，各字段去向如下：
-- **`surfaceId`（`"order"`）：** 画布唯一标识。步骤 2 拿它查 `PlanCache`，步骤 3 拿它指定前端 `createSurface` / `updateDataModel` 要更新哪块区域。
-- **`intent` + `title`：** 业务意图摘要。喂给步骤 3 第 1 批决策，用来从预置模板里挑出最匹配的一张，并判断组件能力够不够用。
-- **`payload`（进入下一步前，框架会把顶层的 `title` 与 `summary` 一并归入数据模型根路径 `/`）+ `actions`：** 分两路复用——① **结构与语义摘要**用来在步骤 2 计算缓存指纹、在步骤 3 第 2 批把字段配对进模板槽位；② **真实字段值**直接放进 `updateDataModel` 帧发给前端渲染，主模型和决策模型都不再重复抄写。
+JSON 里**没有任何组件名或布局属性**。官方 `DecisionBlock` 契约共定义 **13 个字段**（上面示例展示了最常用的 6 个，其余 7 个为按需填的控制字段），这一步把“产业务数据”和“写 UI 组件”彻底拆开，后面 4 步全部围绕这份结构运转：
 
-这一步把“产业务数据”和“写 UI 组件”彻底拆开，主模型只管出数据，后面的步骤各司其职。
-
-**关于多块输出与完整字段契约：**
-- **一次回复支持多个 `DecisionBlock`：** 既可以在单个 `<a2ui>...</a2ui>` 里放 JSON 数组 `[{...}, {...}]`（`parse_blocks()` 原生解析），也可以在一段回复里穿插多个 `<a2ui>` 块（`parse_response_async()` 按顺序逐块编译）。整个响应包裹在 `transaction()` 事务里，任意一块编译失败，状态与缓存会整体回滚。
-- **除上面示例的 6 个字段外，官方 `DecisionBlock` 契约还定义了另外 7 个控制字段**（这正是步骤 2 的 5 元组缓存指纹里 `mutable_paths`、`layout`、`labels` 的来源）：
-
-| 控制字段 | 作用（主模型何时填它） | 与后续步骤的关联 |
+| 字段 | 作用与填写时机 | 下游去向（步骤 2 / 3 / 5） |
 | :--- | :--- | :--- |
-| **`delete`**（bool） | 设为 `true` 移除画布，只需写 `{"surfaceId":"order","delete":true}`（连 `intent` 都可省） | 步骤 2 直接 0 次决策发 `deleteSurface` |
-| **`replace`**（bool） | 设为 `true` 强制重选布局，不复用旧骨架 | 步骤 2 跳过 `PlanCache` 命中 |
-| **`mutablePaths`**（路径数组） | 标出允许用户编辑的字段路径（如 `["/shipping/address"]`） | 进入步骤 2 的 5 元组指纹；提示模板编译层出输入框 |
-| **`exclude` / `labels` / `layout`** | `exclude` 禁显字段黑名单；`labels` 覆盖字段显示名；`layout` 传简短排版提示 | `labels`、`layout` 直接进入步骤 2 的 5 元组指纹 |
-| **`fallbackDsl`**（string，默认 Prompt 不教） | 块内附带兜底 Express 片段（需开发者自行加入 Prompt 才会生成） | 对应步骤 5 折叠状态机里的 `fallback_dsl` 分支 |
+| **`surfaceId`**（必填） / **`intent`**（`delete` 时可省） | 画布唯一标识；一句话描述界面业务意图 | `surfaceId` 用于步骤 2 查 `PlanCache` 并定位 `createSurface` / `updateDataModel`；`intent` 喂给步骤 3 第 1 批决策挑模板、测能力 |
+| **`title` / `summary` / `payload`**（`title`/`summary` 可选，示例含此三项） | 标题、摘要与纯业务 JSON 数据（进入下一步前，框架会把顶层 `title`、`summary` 一并归入数据模型根路径 `/`） | `title` 同时参与步骤 3 第 1 批意图理解；三者**结构与语义摘要**用于步骤 2 算缓存指纹、步骤 3 第 2 批填槽位；**真实值**直接进 `updateDataModel` 发前端，不再由模型抄写 |
+| **`actions`**（可选，示例含此项） | 动作 ID 到按钮文案的映射（或带 `context` 指针） | 进入步骤 2 的 5 元组缓存指纹，并在步骤 3 第 2 批绑定按钮槽位 |
+| **`delete` / `replace`**（bool，可选） | `delete: true` 移除画布（只需传 `surfaceId`）；`replace: true` 强制重选布局 | `delete` 在步骤 2 直接 0 次决策发 `deleteSurface`；`replace` 跳过 `PlanCache` 命中 |
+| **`mutablePaths` / `exclude` / `labels` / `layout`**（可选） | 可编辑字段路径、禁显黑名单、覆盖字段显示名、简短排版提示 | `mutablePaths`、`labels`、`layout` 直接进入步骤 2 的 5 元组缓存指纹；`mutablePaths` 提示模板编译层出输入框，`exclude` 剔除禁显字段 |
+| **`fallbackDsl`**（string，默认 Prompt 不教） | 块内附带兜底 Express 片段（需开发者自行写入 Prompt 才会输出） | 对应步骤 5 折叠状态机里的 `fallback_dsl` 分支 |
+
+**多块输出与原子性：** 一次回复支持输出多个 `DecisionBlock`——既可在单个 `<a2ui>...</a2ui>` 中放 JSON 数组 `[{...}, {...}]`（`parse_blocks()` 原生解析），也可在正文里穿插多个 `<a2ui>` 块（`parse_response_async()` 顺序编译）。整个响应包裹在 `transaction()` 事务内，任一块编译失败都会整体回滚状态与缓存。
 
 #### 步骤 2 · 先过 `delete` 快路径与纯本地语义指纹缓存（`PlanCache`，0 模型调用）
 
